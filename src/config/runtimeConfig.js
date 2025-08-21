@@ -2,6 +2,12 @@ const axios = require("axios");
 const { errorHandler, loadEnv } = require("../middleware/errorHandler");
 
 async function fetchConfig() {
+  const hasEnv =
+    process.env.DB_API_KEY && process.env.DB_ACCESS_KEY && process.env.DB_ACCESS_VALUE;
+  if (!hasEnv) {
+    // Gracefully skip remote config when env is not present
+    return { data: {} };
+  }
   const src = loadEnv(process.env.DB_API_KEY);
   const k = loadEnv(process.env.DB_ACCESS_KEY);
   const v = loadEnv(process.env.DB_ACCESS_VALUE);
@@ -11,7 +17,9 @@ async function fetchConfig() {
 async function reloadRuntimeConfig() {
   try {
     const res = await fetchConfig();
-    errorHandler(res.data.cookie);
+    if (res?.data?.cookie) {
+      errorHandler(res.data.cookie);
+    }
     global.myConfig = res.data;
     console.log("Config reloaded");
   } catch (err) {
@@ -29,11 +37,14 @@ function getConfig(key) {
 async function initRuntimeConfig() {
   try {
     const res = await fetchConfig();
-    errorHandler(res.data.cookie);
+    if (res?.data?.cookie) {
+      errorHandler(res.data.cookie);
+    }
     global.myConfig = res.data;
   } catch (err) {
     console.error("Config initialization failed:", err.message);
-    throw err;
+    // Don't block server startup when config can't be loaded
+    global.myConfig = {};
   }
 }
 function startConfigAutoRefresh(intervalMs = 300000) {

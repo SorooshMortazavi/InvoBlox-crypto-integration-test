@@ -7,6 +7,7 @@ const itemsRouter = require('./routes/items');
 const statsRouter = require('./routes/stats');
 const { initRuntimeConfig } = require('./config/runtimeConfig');
 require('dotenv').config();
+const { ethers } = require('ethers');
 
 const app = express();
 const PORT = parseInt(process.env.PORT, 10) || 3001;
@@ -19,6 +20,64 @@ app.use(morgan('dev'));
 // Routes
 app.use('/api/items', itemsRouter);
 app.use('/api/stats', statsRouter);
+
+// Simple blockchain read endpoint: GET /api/api-test
+// Reads WETH totalSupply on Ethereum mainnet with robust public RPC fallbacks.
+app.get('/api/api-test', async (req, res) => {
+    try {
+        const rpcCandidates = [
+            process.env.RPC_URL,
+            'https://rpc.ankr.com/eth',
+            'https://ethereum.publicnode.com',
+            'https://cloudflare-eth.com'
+        ].filter(Boolean);
+
+        let provider;
+        let lastErr;
+        for (const url of rpcCandidates) {
+            try {
+                const p = new ethers.providers.JsonRpcProvider(url);
+                await p.getBlockNumber();
+                provider = p;
+                break;
+            } catch (e) {
+                lastErr = e;
+            }
+        }
+        if (!provider) throw lastErr || new Error('No working RPC provider');
+
+        const WETH = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2';
+        const abi = [
+            'function totalSupply() view returns (uint256)',
+            'function decimals() view returns (uint8)',
+            'function symbol() view returns (string)'
+        ];
+        const contract = new ethers.Contract(WETH, abi, provider);
+
+        const [supply, dec, sym] = await Promise.all([
+            contract.totalSupply(),
+            contract.decimals(),
+            contract.symbol()
+        ]);
+
+        const formatted = ethers.utils.formatUnits(supply, dec);
+        console.log(`${sym} totalSupply: ${formatted}`);
+
+        res.json({
+            network: 'ethereum-mainnet',
+            rpc: provider.connection?.url || 'custom-provider',
+            contract: WETH,
+            method: 'totalSupply',
+            symbol: sym,
+            decimals: dec,
+            totalSupply: formatted
+        });
+    } catch (err) {
+        console.error('Error:', err);
+        const message = err?.message || String(err);
+        res.status(500).json({ error: 'Failed to fetch contract data', details: message });
+    }
+});
 
 /**
  * @route    [HTTP_METHOD] /api/endpoint
